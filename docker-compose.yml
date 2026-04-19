@@ -1,0 +1,15 @@
+services:
+  pwn-box:
+    build:
+      context: .
+    image: pwn-box:latest
+    container_name: pwn-box
+    hostname: pwn-box
+    stdin_open: true
+    tty: true
+    privileged: true
+    volumes:
+      - .:/pwn
+    network_mode: host
+    security_opt:
+      - seccomp:unconfined
