@@ -1,262 +1,207 @@
 # pwn-box
 
-A Docker-based environment for binary exploitation and CTF challenges. Type `pwn` anywhere in your terminal and you're dropped into a fully equipped Linux box with `gdb`, `pwntools`, and `tmux` — your challenge files are already mounted inside.
-
-Works on **Linux** natively and on **macOS (Intel or Apple Silicon)** via a dedicated [colima](https://github.com/abiosoft/colima) x86_64 VM — meaning `ptrace`, `gdb attach`, and real x86_64 ELFs just work, even on M-series chips.
-
-### Why this exists (ARM / Apple Silicon)
-
-Doing binary exploitation on an M1/M2/M3 Mac is normally painful: Docker Desktop and default colima run x86_64 binaries via **user-mode emulation** (Rosetta / qemu-user) on top of an aarch64 kernel. That breaks `ptrace`, `gdb attach`, and produces weird libc / syscall behavior — exactly the things pwn challenges depend on.
-
-`pwn-box` sidesteps this by booting a **full x86_64 Linux VM** (system-mode qemu via colima) and running the container inside it. The kernel is real x86_64, so `gdb`, `pwndbg`, ASLR toggles, and ptrace-based tooling behave the same as on a native Linux box. If you're on Apple Silicon and want to run standard x86_64 CTF binaries without fighting the toolchain — this is what this repo is for.
-
----
-
-## Comparison with [superkojiman/pwnbox](https://github.com/superkojiman/pwnbox)
-
-`superkojiman/pwnbox` is a well-known general-purpose CTF Docker image. This project is smaller and more focused — here's how they differ:
-
-|                          | this `pwn-box`                                           | superkojiman/pwnbox                        |
-|--------------------------|----------------------------------------------------------|--------------------------------------------|
-| Focus                    | Binary exploitation / pwn only                           | General CTF (pwn, web, recon, crypto, forensics) |
-| Base image               | Ubuntu 22.04, slim (~20 curated tools)                   | Debian-based, "kitchen sink" (hundreds of tools) |
-| Image size               | Small, fast to rebuild                                   | Large                                      |
-| Apple Silicon / ARM      | **First-class** — dedicated x86_64 colima VM, real `ptrace` / `gdb attach` | Not addressed — runs under user-mode emulation with the usual caveats |
-| Launcher                 | `pwn` fish/bash wrapper with `vm`, `attach`, `window`, `shell`, `status`, … | `docker run …` manually                   |
-| Multi-terminal workflow  | Built-in: shared tmux view (`pwn attach`) or independent window (`pwn window`) | Up to you                                  |
-| VM lifecycle             | Managed (`pwn vm start/stop/restart/delete`, dedicated colima profile, doesn't touch your other Docker contexts) | N/A                                        |
-| Challenge mounting       | Working dir auto-mounted at `/pwn` via `docker-compose`  | Manual `-v`                                |
-| Debugger stack           | `gdb` + `pwndbg` + `gdbserver` preinstalled              | `gdb` + `peda`/`gef`/`pwndbg` variants     |
-
-**TL;DR:** pick `superkojiman/pwnbox` if you want one giant image for every CTF category. Pick this `pwn-box` if you're doing pwn specifically, especially on Apple Silicon, and want a clean container + a managed x86_64 VM behind a single `pwn` command.
-
----
-
-## What's inside
-
-| Category   | Tools                                                                     |
-|------------|---------------------------------------------------------------------------|
-| Debugger   | `gdb` + [pwndbg](https://github.com/pwndbg/pwndbg), `gdbserver`           |
-| Python     | pwntools, ROPgadget, capstone, unicorn                                    |
-| Ruby       | one_gadget, seccomp-tools                                                 |
-| Build      | `gcc`, `g++`, `nasm`, `binutils`                                          |
-| Analysis   | `checksec`, `file`, `elfutils`, `strace`, `ltrace`                        |
-| Network    | `socat`, `netcat`                                                         |
-| Terminal   | `tmux` (mouse on, 50k history), `vim`, `nano`                             |
-
-The container runs `privileged` with `seccomp:unconfined` — no restrictions on ptrace, ASLR control, or anything you need for reversing and exploitation.
-
----
-
-## Setup
-
-### 1. Install dependencies
-
-**macOS:**
-```bash
-brew install docker docker-compose colima qemu
-```
-
-**Linux:**
-```bash
-# Just install Docker and docker compose plugin for your distro.
-# colima is not needed on Linux.
-```
-
-### 2. Clone this repo
+Полноценная CLI-утилита для запуска изолированного **x86_64 Arch Linux**
+окружения для pwn/CTF на macOS. Текущая директория автоматически доступна
+в контейнере как `/pwn`:
 
 ```bash
-git clone https://github.com/YOUR_USER/pwn-box ~/pwn-box
-cd ~/pwn-box
-```
-
-### 3. Install the `pwn` command
-
-```bash
-./install.sh
-```
-
-This copies `pwn.fish` into `~/.config/fish/functions/` and sets the fish universal variable `PWN_DIR` so `pwn` knows where the compose file lives.
-
-For bash/zsh users, see [`pwn.bash`](pwn.bash).
-
-### 4. First run
-
-```bash
+cd ~/ctf/challenge
 pwn
 ```
 
-That's it. On first launch on macOS, `pwn`:
-1. Starts a dedicated colima VM (profile `pwn`, x86_64, qemu) — ~2 min
-2. Builds the Docker image — ~3 min (with pwndbg compilation)
-3. Launches the container
-4. Drops you into a tmux session at `/pwn`
+Для другой директории используйте `--path`:
 
-On subsequent runs it just attaches.
-
----
-
-## Multi-terminal workflow
-
-The whole point of pwn-box is that you open several terminals and they all connect to the same container:
-
-```
-  Terminal 1              Terminal 2              Terminal 3
-  ─────────              ─────────              ─────────
-  $ pwn                  $ pwn attach           $ pwn shell
-  ┌─────────────┐        ┌─────────────┐        ┌─────────────┐
-  │ python3     │        │ (same view) │        │ bash-only   │
-  │ exploit.py  │        │             │        │ no tmux     │
-  └─────────────┘        └─────────────┘        └─────────────┘
+```bash
+pwn --path ~/ctf/heap-task
+pwn --path ~/ctf/heap-task shell
 ```
 
-| Command       | What it does                                                |
-|---------------|-------------------------------------------------------------|
-| `pwn`         | Start and attach to the tmux session                        |
-| `pwn attach`  | **Shared view** — both terminals see the same tmux panes    |
-| `pwn window`  | **Independent window** — same session, own workspace        |
-| `pwn shell`   | Plain bash shell, bypasses tmux entirely                    |
+На Apple Silicon используется отдельная x86_64 VM Colima/QEMU. Поэтому внутри
+работает x86_64 Linux kernel, а `ptrace`, GDB и обычные x86_64 ELF не зависят от
+user-mode эмуляции ARM-хоста.
 
-### tmux shortcuts inside the box
+## Установка на macOS
 
-| Keys                | Action                         |
-|---------------------|--------------------------------|
-| `Ctrl+B` `\|`       | Split pane vertically          |
-| `Ctrl+B` `-`        | Split pane horizontally        |
-| `Ctrl+B` arrows     | Move between panes             |
-| `Ctrl+B` `c`        | New window                     |
-| `Ctrl+B` `n` / `p`  | Next / previous window         |
-| `Ctrl+B` `d`        | Detach (leave without killing) |
-| Mouse scroll        | Scroll output                  |
-
----
-
-## All commands
-
-```
-Container:
-  pwn                   Start pwn-box (boots VM if needed) or attach
-  pwn build             Rebuild the Docker image
-  pwn stop              Stop and remove the container
-  pwn restart           Restart the container
-  pwn status            Show VM + container + context status
-  pwn shell             Standalone bash shell in the box
-  pwn attach            Attach to the tmux session (shared view)
-  pwn window            New tmux window in the same session
-  pwn logs              Follow container logs
-
-VM (colima profile 'pwn'):
-  pwn vm start          Start the VM
-  pwn vm stop           Stop the VM
-  pwn vm restart        Restart the VM
-  pwn vm status         VM status
-  pwn vm ssh            SSH into the VM itself (not the container)
-  pwn vm delete         Destroy the VM (with confirmation)
-
-Config:
-  pwn config            Show current configuration
-  pwn help              Print help
+```bash
+brew install docker colima qemu
+git clone <repository-url> ~/pwn-box
+cd ~/pwn-box
+./install.sh
 ```
 
----
+Установщик размещает:
 
-## Configuration
+- CLI: `~/.local/bin/pwn`
+- файлы образа: `~/.local/share/pwn-box`
+- конфиг инструментов: `~/.config/pwn-box/tools.conf`
 
-All knobs are fish universal variables — set once and they persist across shells:
+Если `~/.local/bin` ещё не входит в `PATH`, добавьте в `~/.zshrc`:
 
-| Variable       | Default      | Description                |
-|----------------|--------------|----------------------------|
-| `PWN_DIR`      | `~/pwn-box`  | Path to this repo          |
-| `PWN_VM_ARCH`  | `x86_64`     | VM architecture            |
-| `PWN_VM_TYPE`  | `qemu`       | colima VM type             |
-| `PWN_VM_CPU`   | `4`          | vCPU count                 |
-| `PWN_VM_MEM`   | `6`          | RAM in GB                  |
-| `PWN_VM_DISK`  | `40`         | Disk in GB                 |
+```bash
+export PATH="$HOME/.local/bin:$PATH"
+```
 
-Change any value:
-```fish
-set -Ux PWN_VM_MEM 8
-set -Ux PWN_VM_CPU 6
+Первый `pwn` запустит Colima, соберёт образ и откроет tmux. Последующие запуски
+используют готовый образ. При переходе в другой каталог контейнер автоматически
+пересоздаётся с новым bind mount; образ при этом не пересобирается.
+
+Если образ уже собран, обычный запуск `pwn` и `pwn shell` работает без
+интернета: CLI использует локальный образ, в том числе старый образ без меток,
+и не запускает обновление или пересборку. Пересоздание контейнера для другого
+каталога также использует локальный образ. Профиль Colima должен быть уже
+создан; его первичная настройка и сборка отсутствующего образа требуют сети.
+Обновление существующего образа выполняется явно: `pwn build` или `pwn update`.
+
+## Команды
+
+```text
+pwn [--path DIR]             запустить контейнер и подключиться к tmux
+pwn [--path DIR] shell       открыть обычный bash
+pwn [--path DIR] attach      подключиться к существующей tmux-сессии
+pwn [--path DIR] window      создать новое окно tmux
+pwn build                    собрать образ
+pwn update                   обновить Arch/glibc и полностью пересобрать образ
+pwn stop                     удалить контейнер (рабочие файлы сохраняются)
+pwn restart [--path DIR]     пересоздать контейнер
+pwn status                   показать состояние и смонтированный каталог
+pwn config                   показать эффективный конфиг
+pwn vm <command>             start/stop/restart/status/ssh/delete
+pwn help                     справка
+```
+
+`--path` можно ставить до или после команды:
+
+```bash
+pwn --path "$HOME/ctf/task" shell
+pwn shell --path "$HOME/ctf/task"
+```
+
+Пути с пробелами поддерживаются.
+
+Для запуска команды без интерактивного терминала:
+
+```bash
+pwn shell -- python3 exploit.py
+printf 'hello\n' | pwn shell -- cat
+pwn shell -- bash -lc 'python3 -V && gdb --version'
+```
+
+Аргументы после `--` передаются без изменений; код завершения команды
+возвращается вызывающему процессу. Сообщения CLI идут в stderr, а stdout
+остаётся для результата команды. Цвет включается только в терминале;
+`NO_COLOR=1` отключает его.
+
+Повторный вход использует работающий Docker без проверки Colima. `pwn status`
+показывает доступное состояние, не запуская VM. При смене каталога или образа
+новый контейнер запускается до удаления старого: ошибка bind mount сохраняет
+прежний контейнер. Успешная замена завершает процессы старого контейнера.
+
+## Конфиг инструментов
+
+Отредактируйте `~/.config/pwn-box/tools.conf`:
+
+```ini
+[pacman]
+radare2
+rizin
+
+[pip]
+angr
+
+[gem]
+# rake
+```
+
+Поддерживаются пакеты из официальных репозиториев Arch, PyPI и RubyGems.
+После изменения выполните:
+
+```bash
+pwn build
+```
+
+Имена пакетов проверяются CLI. Конфиг не исполняется как shell-скрипт.
+
+Базовый образ уже содержит GDB + pwndbg, LLDB, pwntools, ROPgadget,
+one_gadget, seccomp-tools, Ruby getoptlong, checksec, gcc/g++, make, CMake, patchelf, nasm,
+binutils, elfutils, strace/ltrace, socat, netcat, tmux, Vim и Nano.
+
+## Arch Linux и libc
+
+Образ основан на `archlinux:latest`; во время сборки выполняется полный
+`pacman -Syu`. Для принудительного получения свежего base image, пакетов и
+glibc используйте:
+
+```bash
+pwn update
+```
+
+`pwn update` собирает без Docker-кэша. Обычный `pwn build` использует кэш и
+работает быстрее.
+
+## Настройка VM
+
+Значения по умолчанию: 4 CPU, 6 ГБ RAM, диск 40 ГБ, x86_64/QEMU. Параметры
+можно переопределить переменными окружения:
+
+```bash
+export PWN_VM_CPU=6
+export PWN_VM_MEM=8
+export PWN_VM_DISK=60
 pwn vm restart
 ```
 
-Inspect current values:
-```
-pwn config
-```
+Используется отдельный профиль Colima `pwn` и Docker context `colima-pwn`.
+Другие Docker/Colima окружения не затрагиваются.
 
----
+## Linux
 
-## Why colima + qemu? (macOS)
+На Linux CLI использует текущий Docker daemon без Colima. Установите Docker,
+запустите `./install.sh`, затем `pwn`.
 
-Docker on Apple Silicon normally runs **user-mode x86_64 emulation** (Rosetta / qemu-user) inside a native aarch64 kernel. This breaks:
-
-- `ptrace` across ISA boundaries
-- `gdb -p PID` (attach)
-- Some libc internals / syscalls
-
-Using `colima --arch x86_64 --vm-type=qemu` spins up a **full Linux VM with system-level qemu emulation** — the kernel itself is x86_64. Everything inside that VM behaves like a real x86_64 Linux box. It's slower, but correct.
-
-`pwn` uses its own dedicated colima profile (`pwn`) and docker context (`colima-pwn`), so it won't touch your existing OrbStack or default colima setup.
-
----
-
-## Your files inside the container
-
-The working directory where `docker-compose.yml` lives is bind-mounted at `/pwn`. Put your challenges next to the compose file and they appear immediately inside the box:
-
-```
-pwn-box/
-├── Dockerfile
-├── docker-compose.yml
-├── pwn.fish
-├── README.md
-└── heap1/              ← appears as /pwn/heap1 inside the container
-    ├── heap1
-    ├── libc.so.6
-    └── exp.py
-```
-
----
-
-## Customization
-
-**Add more tools:**
-Edit `Dockerfile`, then `pwn build`.
-
-**Use on Linux (no VM needed):**
-The fish function auto-detects colima. If colima isn't installed, `pwn` just uses your local Docker directly.
-
-**Different project path:**
-```fish
-set -Ux PWN_DIR /somewhere/else
-```
-
----
-
-## bash / zsh
-
-The main `pwn` command is a fish function. For bash/zsh, use [`pwn.bash`](pwn.bash):
-
-```bash
-echo 'source ~/pwn-box/pwn.bash' >> ~/.bashrc   # or ~/.zshrc
-export PWN_DIR=~/pwn-box
-```
-
----
-
-## Uninstall
+## Удаление
 
 ```bash
 pwn stop
 pwn vm delete
-rm ~/.config/fish/functions/pwn.fish
-set -Ue PWN_DIR
-rm -rf ~/pwn-box
+rm -f ~/.local/bin/pwn
+rm -rf ~/.local/share/pwn-box ~/.config/pwn-box
 ```
-
----
 
 ## License
 
 MIT
+
+### Терминал и оформление
+
+`pwn shell` открывает настоящий TTY с двухстрочным prompt: метка `pwn`,
+текущий каталог и приглашение ввода. Включены цветные `ls`/`grep`,
+`ll` (`ls -lah`) и `la` (`ls -A`). Пользовательский `~/.bashrc` загружается
+перед оформлением. `NO_COLOR` отключает цвет prompt и автоматические цветные
+алиасы. Для терминалов с неизвестным terminfo используется `xterm-256color`.
+
+В `pwn` (tmux) строка состояния показывает активное окно, каталог и часы;
+мышь включена. Отсоединиться: `Ctrl+B`, затем `D`. Новые окна получают
+оформленную оболочку; уже открытые shell продолжают работать без перезапуска.
+Настройки применяются при входе, пересборка образа не требуется.
+
+### Команды отладки без входа в shell
+
+```bash
+pwn gdb ./chall
+pwn gdb -q --args ./chall argument
+pwn checksec ./chall
+pwn python exploit.py
+pwn python -c 'from pwn import *; print(context.arch)'
+pwn --path ~/ctf/task gdb ./chall
+```
+
+`gdb` запускает установленный GDB с pwndbg, `python` — Python 3,
+`checksec` — команду `pwn checksec` из pwntools (поддерживает несколько файлов).
+Контейнер запускается автоматически; файлы выбранного каталога доступны в `/pwn`.
+Пути аргументов относятся к файловой системе контейнера: для файлов проекта
+используйте `./chall`, `exploit.py` и другие относительные пути.
+
+Параметры самого launcher, включая `--path`, ставьте **до** команды инструмента.
+Все последующие аргументы, включая `--help`, передаются инструменту; необязательный
+разделитель `--` сразу после имени команды удаляется. В терминале включается TTY,
+в пайпах сохраняются stdin/stdout и код завершения программы.

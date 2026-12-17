@@ -1,42 +1,36 @@
 #!/usr/bin/env bash
-# Installs the `pwn` fish function and sets PWN_DIR to this repo.
 
-set -euo pipefail
+set -Eeuo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+PREFIX=${PWN_INSTALL_PREFIX:-"$HOME/.local"}
+BIN_DIR=$PREFIX/bin
+SHARE_DIR=$PREFIX/share/pwn-box
+CONFIG_DIR=${PWN_CONFIG_DIR:-"$HOME/.config/pwn-box"}
 
-say()  { printf "\033[1;32m==>\033[0m %s\n" "$*"; }
-warn() { printf "\033[1;33m!!!\033[0m %s\n" "$*"; }
-die()  { printf "\033[1;31mERR\033[0m %s\n" "$*" >&2; exit 1; }
+info() { printf '\033[1;32m==>\033[0m %s\n' "$*"; }
+die() { printf 'install: %s\n' "$*" >&2; exit 1; }
 
-command -v docker >/dev/null   || die "docker not found. Install Docker first."
-docker compose version >/dev/null 2>&1 || die "docker compose plugin not found."
-
-if [[ "$(uname -s)" == "Darwin" ]]; then
-    command -v colima >/dev/null || warn "colima not found — recommended on macOS. brew install colima qemu"
+[[ $(uname -s) == Darwin ]] || info "Non-macOS host detected; the CLI will use the default Docker context."
+command -v docker >/dev/null 2>&1 || die "Docker is required"
+if [[ $(uname -s) == Darwin ]]; then
+    command -v colima >/dev/null 2>&1 || die "Colima is required: brew install colima qemu"
 fi
 
-# --- fish function ----------------------------------------------------------
-if command -v fish >/dev/null; then
-    FISH_FUNC_DIR="$HOME/.config/fish/functions"
-    mkdir -p "$FISH_FUNC_DIR"
-    cp "$SCRIPT_DIR/pwn.fish" "$FISH_FUNC_DIR/pwn.fish"
-    say "Installed $FISH_FUNC_DIR/pwn.fish"
-
-    fish -c "set -Ux PWN_DIR '$SCRIPT_DIR'"
-    say "Set PWN_DIR = $SCRIPT_DIR (fish universal)"
+mkdir -p "$BIN_DIR" "$SHARE_DIR" "$CONFIG_DIR"
+install -m 755 "$ROOT/pwn" "$BIN_DIR/pwn"
+install -m 644 "$ROOT/Dockerfile" "$SHARE_DIR/Dockerfile"
+install -m 644 "$ROOT/docker-compose.yml" "$SHARE_DIR/docker-compose.yml"
+if [[ ! -f $CONFIG_DIR/tools.conf ]]; then
+    install -m 644 "$ROOT/config/tools.conf" "$CONFIG_DIR/tools.conf"
+    info "Created $CONFIG_DIR/tools.conf"
 else
-    warn "fish shell not found — skipping fish install."
+    info "Kept existing $CONFIG_DIR/tools.conf"
 fi
 
-# --- bash/zsh hint ----------------------------------------------------------
-if [[ "${SHELL:-}" == *bash* || "${SHELL:-}" == *zsh* ]]; then
-    echo
-    say "For bash/zsh, add this to your ~/.bashrc or ~/.zshrc:"
-    echo
-    echo "    export PWN_DIR='$SCRIPT_DIR'"
-    echo "    source '$SCRIPT_DIR/pwn.bash'"
-fi
-
-echo
-say "Done. Run:  pwn"
+info "Installed pwn to $BIN_DIR/pwn"
+case :$PATH: in
+    *:"$BIN_DIR":*) ;;
+    *) printf '\nAdd this to your shell configuration:\n  export PATH="%s:$PATH"\n' "$BIN_DIR" ;;
+esac
+printf '\nRun: pwn --help\n'

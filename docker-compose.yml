@@ -1,5 +1,8 @@
+# The CLI uses `docker run` so it can mount the invoking directory dynamically.
+# This file remains useful for manual development from the repository root.
 services:
   pwn-box:
+    platform: linux/amd64
     build:
       context: .
     image: pwn-box:latest
@@ -8,8 +11,8 @@ services:
     stdin_open: true
     tty: true
     privileged: true
+    working_dir: /pwn
     volumes:
-      - .:/pwn
-    network_mode: host
+      - ${PWN_WORKDIR:-.}:/pwn
     security_opt:
       - seccomp:unconfined
